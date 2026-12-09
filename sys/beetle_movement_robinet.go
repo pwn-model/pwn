@@ -29,9 +29,12 @@ func init() {
 // depending on its maturation status, an exponentially distributed distance
 // in a uniformly random direction. Beetles leaving the world die.
 //
-// Beetles feed on every day of the maturation feeding period
-// (DurationFeeding), and with FeedingProbability on each day after it, at
-// the cell they are in at the end of the day.
+// Each day, a beetle is in feeding mode during the maturation feeding period
+// (DurationFeeding), and with FeedingProbability after it, else in egg
+// laying mode. As in BeetleMovement, it is counted in FeedingInfectedBeetles
+// if the cell it is in at the end of the day holds healthy trees (feeding
+// mode) or damaged trees (egg laying mode), according to the presence grids
+// of the tree attraction resources.
 type BeetleMovementRobinet struct {
 	StepsPerTick int `yaml:"steps_per_tick"` // Movement steps (days) per tick.
 	// Mean flight distance, in meters, of beetles at emergence. Increases
@@ -52,6 +55,9 @@ type BeetleMovementRobinet struct {
 	timeRes ecs.Resource[res.Time]
 	randRes ecs.Resource[resource.Rand]
 
+	healthyFieldRes ecs.Resource[res.HealthyTreeAttraction]
+	damagedFieldRes ecs.Resource[res.DamagedTreeAttraction]
+
 	filter *ecs.Filter2[comp.BeetlePosition, comp.EmergenceTick]
 
 	feedingInfected res.Grid[uint32]
@@ -69,6 +75,8 @@ type BeetleMovementRobinet struct {
 func (s *BeetleMovementRobinet) Initialize(world *ecs.World) {
 	s.timeRes = s.timeRes.New(world)
 	s.randRes = s.randRes.New(world)
+	s.healthyFieldRes = s.healthyFieldRes.New(world)
+	s.damagedFieldRes = s.damagedFieldRes.New(world)
 
 	s.filter = s.filter.New(world)
 
@@ -88,6 +96,9 @@ func (s *BeetleMovementRobinet) Update(world *ecs.World) {
 	tick := s.timeRes.Get().Tick
 	src := s.randRes.Get()
 	rng := rand.New(src)
+
+	healthy := s.healthyFieldRes.Get().Presence
+	damaged := s.damagedFieldRes.Get().Presence
 
 	s.feedingInfected.Fill(0)
 
@@ -122,7 +133,11 @@ func (s *BeetleMovementRobinet) Update(world *ecs.World) {
 					}
 				}
 
+				presence := &damaged
 				if immature || rng.Float64() < s.FeedingProbability {
+					presence = &healthy
+				}
+				if presence.Get(pos.X, pos.Y) {
 					s.feed(pos.X, pos.Y)
 				}
 			}
