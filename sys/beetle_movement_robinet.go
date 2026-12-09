@@ -1,6 +1,7 @@
 package sys
 
 import (
+	"math"
 	"math/rand/v2"
 
 	"github.com/mlange-42/ark-tools/resource"
@@ -8,6 +9,7 @@ import (
 	"github.com/pwn-model/pwn/comp"
 	"github.com/pwn-model/pwn/config"
 	"github.com/pwn-model/pwn/res"
+	"github.com/pwn-model/pwn/util"
 )
 
 func init() {
@@ -15,13 +17,37 @@ func init() {
 }
 
 // BeetleMovementRobinet system.
+//
+// Port of the dispersal model of Monochamus galloprovincialis by C. Robinet
+// (INRA Orléans, 2018; see robinet_model.R and robinet_model.md): an
+// uncorrelated random walk with daily steps, independent of trees.
+//
+// Each movement step is one day. Beetles rest for InitialRestingDays after
+// emergence, and for RestingDays after each day on which flight is possible.
+// As in the original, this rest schedule depends on age only, not on whether
+// a beetle actually flew. On flight days, a beetle flies with a probability
+// depending on its maturation status, an exponentially distributed distance
+// in a uniformly random direction. Beetles leaving the world die.
+//
+// Beetles feed on every day of the maturation feeding period
+// (DurationFeeding), and with FeedingProbability on each day after it, at
+// the cell they are in at the end of the day.
 type BeetleMovementRobinet struct {
-	StepsPerTick            int     `yaml:"steps_per_tick"`
+	StepsPerTick int `yaml:"steps_per_tick"` // Movement steps (days) per tick.
+	// Mean flight distance, in meters, of beetles at emergence. Increases
+	// linearly with age to DistancePerStepMature at the end of maturation
+	// feeding.
 	DistancePerStepImmature float64 `yaml:"distance_per_step_immature"`
-	DistancePerStepMature   float64 `yaml:"distance_per_step_mature"`
-	DurationFeeding         int     `yaml:"duration_feeding"`
-	RestingDays             int     `yaml:"resting_days"`
-	InitialRestingDays      int     `yaml:"initial_resting_days"`
+	// Mean flight distance, in meters, of mature beetles.
+	DistancePerStepMature     float64 `yaml:"distance_per_step_mature"`
+	FlightProbabilityImmature float64 `yaml:"flight_probability_immature"` // Per flight day.
+	FlightProbabilityMature   float64 `yaml:"flight_probability_mature"`   // Per flight day.
+	DurationFeeding           int     `yaml:"duration_feeding"`            // Maturation feeding period, in ticks.
+	// FeedingProbability is the probability that a beetle past
+	// DurationFeeding feeds on a given day.
+	FeedingProbability float64 `yaml:"feeding_probability"`
+	RestingDays        int     `yaml:"resting_days"`         // Rest days after each flight day.
+	InitialRestingDays int     `yaml:"initial_resting_days"` // Rest days after emergence.
 
 	timeRes ecs.Resource[res.Time]
 	randRes ecs.Resource[resource.Rand]
@@ -35,9 +61,8 @@ type BeetleMovementRobinet struct {
 
 	distanceInCells    float64
 	distanceImmInCells float64
-	distanceSlope      float64
-	width              int
-	height             int
+	distanceSlope      float64 // Increase of the immature mean flight distance per day, in cells.
+	feedingDays        int     // Maturation feeding period, in days.
 }
 
 // Initialize the system.
@@ -48,14 +73,14 @@ func (s *BeetleMovementRobinet) Initialize(world *ecs.World) {
 	s.filter = s.filter.New(world)
 
 	ws := ecs.GetResource[res.WorldSize](world)
-	s.width, s.height = ws.Width(), ws.Height()
 	s.feedingInfected = res.NewGrid[uint32](ws.Width(), ws.Height(), ws.CellSize())
 
 	ecs.AddResource(world, &res.FeedingInfectedBeetles{Grid: s.feedingInfected})
 
+	s.feedingDays = s.DurationFeeding * s.StepsPerTick
 	s.distanceInCells = s.DistancePerStepMature / float64(ws.CellSize())
 	s.distanceImmInCells = s.DistancePerStepImmature / float64(ws.CellSize())
-	s.distanceSlope = (s.distanceInCells - s.distanceImmInCells) / (float64)(s.DurationFeeding*s.StepsPerTick)
+	s.distanceSlope = (s.distanceInCells - s.distanceImmInCells) / float64(s.feedingDays)
 }
 
 // Update the system.
@@ -71,14 +96,34 @@ func (s *BeetleMovementRobinet) Update(world *ecs.World) {
 		entities := q.Entities()
 		positions, emergenceTicks := q.GetColumns()
 		for i := range entities {
-			pos, et := positions[i], emergenceTicks[i]
+			pos := &positions[i]
+			ageAtTickStart := (tick - emergenceTicks[i].TickOfEmergence) * s.StepsPerTick
 
 			for step := range s.StepsPerTick {
-				ageDays := (tick-et.TickOfEmergence)*s.StepsPerTick + step
+				age := ageAtTickStart + step // In days. 0 on the day of emergence.
+				immature := age < s.feedingDays
 
-				if ageDays < s.InitialRestingDays ||
-					(ageDays-s.InitialRestingDays)%(s.RestingDays+1) != 0 {
-					continue // rest day, no flight
+				if s.isFlightDay(age) {
+					prob, meanDist := s.FlightProbabilityMature, s.distanceInCells
+					if immature {
+						prob = s.FlightProbabilityImmature
+						meanDist = s.distanceImmInCells + s.distanceSlope*float64(age)
+					}
+					if rng.Float64() < prob {
+						dist := util.ExpFloat64(src) * meanDist
+						dx, dy := util.RandomDirection(rng)
+						pos.X += int(math.Round(dx * dist))
+						pos.Y += int(math.Round(dy * dist))
+						if !s.feedingInfected.Contains(pos.X, pos.Y) {
+							// The beetle left the world and dies.
+							s.toRemove = append(s.toRemove, entities[i])
+							break
+						}
+					}
+				}
+
+				if immature || rng.Float64() < s.FeedingProbability {
+					s.feed(pos.X, pos.Y)
 				}
 			}
 		}
@@ -92,6 +137,12 @@ func (s *BeetleMovementRobinet) Update(world *ecs.World) {
 
 // Finalize the system.
 func (s *BeetleMovementRobinet) Finalize(_ *ecs.World) {}
+
+// isFlightDay returns whether beetles of the given age, in days, can fly:
+// after the initial rest, every (RestingDays+1)-th day.
+func (s *BeetleMovementRobinet) isFlightDay(age int) bool {
+	return age >= s.InitialRestingDays && (age-s.InitialRestingDays)%(s.RestingDays+1) == 0
+}
 
 // feed counts a beetle feeding in cell (x, y).
 func (s *BeetleMovementRobinet) feed(x, y int) {
