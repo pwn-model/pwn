@@ -79,8 +79,8 @@ func (s *BeetleMovement) Update(world *ecs.World) {
 
 	healthy := s.healthyFieldRes.Get()
 	damaged := s.damagedFieldRes.Get()
-	var nearest res.Grid[uint32]
-	var presence res.Grid[bool]
+	var nearest *res.Grid[uint32]
+	var presence *res.Grid[bool]
 
 	s.feedingInfected.Fill(0)
 
@@ -107,11 +107,11 @@ func (s *BeetleMovement) Update(world *ecs.World) {
 				}
 
 				if isFeeding {
-					nearest = healthy.Source
-					presence = healthy.Presence
+					nearest = &healthy.Source
+					presence = &healthy.Presence
 				} else {
-					nearest = damaged.Source
-					presence = damaged.Presence
+					nearest = &damaged.Source
+					presence = &damaged.Presence
 				}
 
 				maxStep := s.distanceInCells
@@ -139,7 +139,7 @@ func (s *BeetleMovement) Update(world *ecs.World) {
 						dx, dy = util.RandomDirection(rng)
 					}
 					var leftArea bool
-					maxStep, inside, leftArea = walk(pos, &nearest, maxStep, dx, dy)
+					maxStep, inside, leftArea = walk(pos, nearest, maxStep, dx, dy)
 					if inside && !leftArea {
 						// Out of budget before leaving the area. Continue in the next step.
 						*wd = comp.WalkDirection{Dx: float32(dx), Dy: float32(dy), Feeding: isFeeding, OnTheWay: true}

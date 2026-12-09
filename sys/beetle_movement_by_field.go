@@ -68,8 +68,8 @@ func (s *BeetleMovementByField) Update(_ *ecs.World) {
 
 	healthy := s.healthyFieldRes.Get()
 	damaged := s.damagedFieldRes.Get()
-	var field res.Grid[float64]
-	var presence res.Grid[bool]
+	var field *res.Grid[float64]
+	var presence *res.Grid[bool]
 
 	s.feedingInfected.Fill(0)
 
@@ -82,11 +82,11 @@ func (s *BeetleMovementByField) Update(_ *ecs.World) {
 
 			switch {
 			case tick < et.TickOfEmergence+s.DurationFeeding:
-				field = healthy.Attraction
-				presence = healthy.Presence
+				field = &healthy.Attraction
+				presence = &healthy.Presence
 			case tick < et.TickOfEmergence+s.DurationFeeding+s.DurationEggLaying:
-				field = damaged.Attraction
-				presence = damaged.Presence
+				field = &damaged.Attraction
+				presence = &damaged.Presence
 			default:
 				continue // TODO: remove beetle?
 			}
@@ -96,7 +96,7 @@ func (s *BeetleMovementByField) Update(_ *ecs.World) {
 					if rng.Float64() < s.RandomWalkProbability {
 						pos.X, pos.Y = s.randomNeighbor(src, pos.X, pos.Y)
 					} else {
-						pos.X, pos.Y = s.maxFieldNeighbor(src, &field, pos.X, pos.Y)
+						pos.X, pos.Y = s.maxFieldNeighbor(src, field, pos.X, pos.Y)
 					}
 				}
 
