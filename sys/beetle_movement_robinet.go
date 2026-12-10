@@ -35,6 +35,25 @@ func init() {
 // if the cell it is in at the end of the day holds healthy trees (feeding
 // mode) or damaged trees (egg laying mode), according to the presence grids
 // of the tree attraction resources.
+//
+// Defaults of the original R code (function disp in robinet_model.R),
+// translated to this system's parameters:
+//
+//	steps_per_tick:              7     # Daily steps in weekly ticks; implied by the daily time step.
+//	distance_per_step_immature:  1340  # 0.67 * alpha, at emergence.
+//	distance_per_step_mature:    2000  # alpha.
+//	flight_probability_immature: 0.45  # pfimmat.
+//	flight_probability_mature:   0.61  # pfmat.
+//	duration_feeding:            3     # Maturation at age 20 days, rounded to whole weeks (21 days).
+//	resting_days:                1     # repos.
+//	initial_resting_days:        12    # reposini.
+//
+// The original increases the immature mean distance by 0.016 * alpha
+// (32 m) per day, reaching 0.99 * alpha on the last immature day rather
+// than alpha at maturation, as here. FeedingProbability has no counterpart
+// in the original, which does not model feeding or egg laying. The
+// original's adult longevity (agemax, 120 days) is not a parameter of this
+// system (see BeetleEmergence).
 type BeetleMovementRobinet struct {
 	StepsPerTick int `yaml:"steps_per_tick"` // Movement steps (days) per tick.
 	// Mean flight distance, in meters, of beetles at emergence. Increases
