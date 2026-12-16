@@ -41,16 +41,16 @@ func (s *InitTrees) Initialize(world *ecs.World) {
 	colonized := make([]comp.Position, 0, int(math.Ceil(float64(cap(cells))*s.DamagePrevalence*s.BeetlePrevalence*1.2)))
 
 	blocks := res.NewGrid[bool](util.CeilDiv(trees.Width(), cellsPerKm2), util.CeilDiv(trees.Height(), cellsPerKm2), cellsSize)
-	for x := range blocks.Width() {
-		for y := range blocks.Height() {
+	for y := range blocks.Height() {
+		for x := range blocks.Width() {
 			if rand.Float64() < s.Km2Probability {
 				blocks.Set(x, y, true)
 			}
 		}
 	}
 
-	for x := range trees.Width() {
-		for y := range trees.Height() {
+	for y := range trees.Height() {
+		for x := range trees.Width() {
 			if !blocks.Get(x/cellsPerKm2, y/cellsPerKm2) {
 				continue
 			}

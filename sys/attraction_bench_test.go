@@ -42,8 +42,8 @@ func newAttractionBenchWorld() *ecs.World {
 	healthyMap := ecs.NewMap1[comp.Position](world)
 	damagedMap := ecs.NewMap2[comp.Position, comp.Damaged](world)
 	rng := rand.New(res.NewXoshiro256pp(1))
-	for x := range attractionBenchCells {
-		for y := range attractionBenchCells {
+	for y := range attractionBenchCells {
+		for x := range attractionBenchCells {
 			if rng.Float64() >= 0.9 {
 				continue
 			}

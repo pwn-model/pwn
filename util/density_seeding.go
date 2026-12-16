@@ -26,8 +26,8 @@ type DensitySeeding struct {
 	maxCount float64
 
 	// sat is a reused (width+1)*(height+1) summed-area-table buffer for
-	// counting each source's local density, laid out column-major, with an
-	// extra leading zero row/column. Left
+	// counting each source's local density, laid out the same row-major way
+	// as res.Grid, with an extra leading zero row/column. Left
 	// unallocated when densityWeight is 0, since SeedDensity never touches
 	// it then.
 	sat []float64
@@ -72,18 +72,18 @@ func (d *DensitySeeding) MaxCount() float64 { return d.maxCount }
 // 1) into d.sat, so that LocalCount can answer a windowed count in O(1)
 // instead of O(radius^2) per source, and sets the seed of every source
 // from it. Both happen in the same pass over the grid: a source's
-// LocalCount only needs the table up to column x+radiusCells+1, so the
-// sources of each column are seeded as soon as that table column is
-// complete, lagging radiusCells+1 columns behind, plus all remaining
-// columns once the last table column is done.
+// LocalCount only needs the table up to row y+radiusCells+1, so the
+// sources of each row are seeded as soon as that table row is complete,
+// lagging radiusCells+1 rows behind, plus all remaining rows once the last
+// table row is done.
 func (d *DensitySeeding) SeedDensity(presence *res.Grid[bool], seeds *res.Grid[float64]) {
 	if d.densityWeight == 0 {
 		return
 	}
 
 	w, h := presence.Width(), presence.Height()
-	stride := h + 1
-	idx := func(x, y int) int { return x*stride + y }
+	stride := w + 1
+	idx := func(x, y int) int { return y*stride + x }
 
 	sat := d.sat
 	for x := 0; x <= w; x++ {
@@ -94,25 +94,25 @@ func (d *DensitySeeding) SeedDensity(presence *res.Grid[bool], seeds *res.Grid[f
 	}
 
 	r := d.radiusCells
-	next := 0 // next grid column to seed
-	for x := 1; x <= w; x++ {
-		for y := 1; y <= h; y++ {
+	next := 0 // next grid row to seed
+	for y := 1; y <= h; y++ {
+		for x := 1; x <= w; x++ {
 			var v float64
 			if presence.Get(x-1, y-1) {
 				v = 1
 			}
-			sat[idx(x, y)] = v + sat[idx(x-1, y)] + sat[idx(x, y-1)] - sat[idx(x-1, y-1)]
+			sat[idx(x, y)] = v + sat[idx(x, y-1)] + sat[idx(x-1, y)] - sat[idx(x-1, y-1)]
 		}
 
-		last := x - 1 - r
-		if x == w {
-			last = w - 1
+		last := y - 1 - r
+		if y == h {
+			last = h - 1
 		}
 		for ; next <= last; next++ {
-			for y := range h {
-				if presence.Get(next, y) {
-					occupancy := d.LocalCount(presence, next, y) / d.maxCount
-					seeds.Set(next, y, math.Pow(occupancy, d.densityWeight))
+			for x := range w {
+				if presence.Get(x, next) {
+					occupancy := d.LocalCount(presence, x, next) / d.maxCount
+					seeds.Set(x, next, math.Pow(occupancy, d.densityWeight))
 				}
 			}
 		}
@@ -125,8 +125,8 @@ func (d *DensitySeeding) SeedDensity(presence *res.Grid[bool], seeds *res.Grid[f
 // SeedDensity.
 func (d *DensitySeeding) LocalCount(presence *res.Grid[bool], x, y int) float64 {
 	w, h := presence.Width(), presence.Height()
-	stride := h + 1
-	idx := func(xx, yy int) int { return xx*stride + yy }
+	stride := w + 1
+	idx := func(xx, yy int) int { return yy*stride + xx }
 
 	r := d.radiusCells
 	x1, x2 := max(x-r, 0), min(x+r, w-1)

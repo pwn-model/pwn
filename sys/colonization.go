@@ -212,8 +212,8 @@ func (s *Colonization) Update(_ *ecs.World) {
 func (s *Colonization) calcArrivals() {
 	w, h := s.density.Width(), s.density.Height()
 
-	for x := range w {
-		for y := range h {
+	for y := range h {
+		for x := range w {
 			v := s.density.Get(x, y)
 			if v == 0 {
 				continue
@@ -250,8 +250,8 @@ func (s *Colonization) calcArrivals() {
 func (s *Colonization) calcProbability() {
 	w, h := s.arrivals.Width(), s.arrivals.Height()
 
-	for x := range w {
-		for y := range h {
+	for y := range h {
+		for x := range w {
 			m := s.susceptible.Get(x, y)
 			if m == 0 {
 				continue

@@ -30,10 +30,10 @@ func PropagateAttraction(grid *res.Grid[float64], source *res.Grid[uint32], half
 	decay := math.Exp(-float64(grid.CellSize()) * math.Ln2 / halfDistance)
 
 	// Offsets of the already-updated neighbours seen by a sweep moving in
-	// increasing (forward) resp. decreasing (backward) x/y, paired with
-	// their step decay factor.
-	forward := [4][2]int{{-1, -1}, {-1, 0}, {-1, 1}, {0, -1}}
-	backward := [4][2]int{{1, 1}, {1, 0}, {1, -1}, {0, 1}}
+	// increasing (forward) resp. decreasing (backward) x/y, row by row,
+	// paired with their step decay factor.
+	forward := [4][2]int{{-1, -1}, {0, -1}, {1, -1}, {-1, 0}}
+	backward := [4][2]int{{1, 1}, {0, 1}, {-1, 1}, {1, 0}}
 	decays := [4]float64{math.Pow(decay, math.Sqrt2), decay, math.Pow(decay, math.Sqrt2), decay}
 
 	relax := func(x, y int, offsets [4][2]int) {
@@ -56,13 +56,13 @@ func PropagateAttraction(grid *res.Grid[float64], source *res.Grid[uint32], half
 		}
 	}
 
-	for x := range w {
-		for y := range h {
+	for y := range h {
+		for x := range w {
 			relax(x, y, forward)
 		}
 	}
-	for x := w - 1; x >= 0; x-- {
-		for y := h - 1; y >= 0; y-- {
+	for y := h - 1; y >= 0; y-- {
+		for x := w - 1; x >= 0; x-- {
 			relax(x, y, backward)
 		}
 	}
