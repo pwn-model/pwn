@@ -7,17 +7,22 @@ import (
 	"github.com/jobrunner/geotiff"
 	"github.com/mlange-42/ark-tools/app"
 	"github.com/mlange-42/ark/ecs"
+	"github.com/pwn-model/pwn/config"
 	"github.com/pwn-model/pwn/res"
+	"github.com/pwn-model/pwn/util"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	yaml "go.yaml.in/yaml/v3"
 )
 
 func TestInitFromTiff(t *testing.T) {
 	app := app.New()
 
 	s := InitFromTiff{
-		Path: "../testdata/test.tif",
-		Band: "pine",
+		Path:    "../testdata/test.tif",
+		Band:    "pine",
+		Compare: util.Equal,
+		Value:   1,
 	}
 	s.Initialize(app.World)
 
@@ -75,4 +80,62 @@ func TestInitFromTiffReadBand(t *testing.T) {
 	_, err = s.readBand(ds)
 	assert.EqualError(t, err,
 		`../testdata/test.tif: no band "oak", available bands: ["canopy_cover" "forest" "genus" "pine" "loss_after"]`)
+}
+
+func TestInitFromTiffIsSelected(t *testing.T) {
+	path := "../testdata/test.tif"
+
+	tests := []struct {
+		name  string
+		sys   InitFromTiff
+		opts  []geotiff.Option
+		count int
+	}{
+		{"pine", InitFromTiff{Path: path, Band: "pine", Compare: util.Equal, Value: 1}, nil, 755},
+		{"genus", InitFromTiff{Path: path, Band: "genus", Compare: util.Equal, Value: 2}, nil, 755},
+		// All cells with genus > 2, but not those with NaN.
+		{"NaN", InitFromTiff{Path: path, Band: "genus", Compare: util.Greater, Value: 2}, nil, 226},
+		// Overrides the nodata value, so that non-pine cells have no data.
+		{"numeric nodata", InitFromTiff{Path: path, Band: "pine", Compare: util.LessOrEqual, Value: 1},
+			[]geotiff.Option{geotiff.WithNoData(0)}, 755},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ds, err := geotiff.OpenFile(path, tt.opts...)
+			require.NoError(t, err)
+			defer func() { _ = ds.Close() }()
+			raster, err := tt.sys.readBand(ds)
+			require.NoError(t, err)
+
+			count := 0
+			for x := range raster.Width {
+				for y := range raster.Height {
+					if tt.sys.isSelected(ds, raster, x, y) {
+						count++
+					}
+				}
+			}
+			assert.Equal(t, tt.count, count)
+
+			if tt.sys.Band == "pine" {
+				// Grid row 0 is the southern edge.
+				assert.True(t, tt.sys.isSelected(ds, raster, 0, 66))
+				assert.False(t, tt.sys.isSelected(ds, raster, 40, 66))
+				assert.False(t, tt.sys.isSelected(ds, raster, 0, 0))
+				assert.True(t, tt.sys.isSelected(ds, raster, 40, 0))
+			}
+		})
+	}
+}
+
+func TestInitFromTiffConfig(t *testing.T) {
+	var c config.SystemConfig
+	err := yaml.Unmarshal([]byte("{type: InitFromTiff, path: a.tif, band: pine, compare: ge, value: 1}"), &c)
+	require.NoError(t, err)
+
+	err = yaml.Unmarshal([]byte("{type: InitFromTiff, path: a.tif, band: pine, compare: foo, value: 1}"), &c)
+	assert.ErrorContains(t, err, `line 1: unknown comparison "foo"`)
+
+	err = yaml.Unmarshal([]byte("{type: InitFromTiff, path: a.tif, band: pine, value: 1}"), &c)
+	assert.ErrorContains(t, err, "missing field(s) compare")
 }

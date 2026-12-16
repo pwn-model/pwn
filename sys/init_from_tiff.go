@@ -9,16 +9,28 @@ import (
 	"github.com/mlange-42/ark/ecs"
 	"github.com/pwn-model/pwn/config"
 	"github.com/pwn-model/pwn/res"
+	"github.com/pwn-model/pwn/util"
 )
+
+// maxTiffBytes is the memory limit for reading a TIFF band.
+//
+// Sufficient for landscapes of 100x100 km with 5 m cells (400 million cells)
+// of up to 8 bytes each. The library's default is 512 MiB.
+const maxTiffBytes = 4 << 30
 
 func init() {
 	config.Register[InitFromTiff]()
 }
 
 // InitFromTiff system
+//
+// Cells are selected if "<band value> <Compare> <Value>" is true, e.g.
+// "canopy_cover gt 0.5". Cells without data are never selected.
 type InitFromTiff struct {
-	Path string // Path to the GeoTIFF file.
-	Band string // Name (GDAL description) of the band to read.
+	Path    string          // Path to the GeoTIFF file.
+	Band    string          // Name (GDAL description) of the band to read.
+	Compare util.Comparison // Operator for comparing band values to Value.
+	Value   float64         // Value to compare band values to.
 
 	worldSize res.WorldSize
 	geo       res.GeoReference
@@ -27,7 +39,7 @@ type InitFromTiff struct {
 
 // Initialize the system.
 func (s *InitFromTiff) Initialize(world *ecs.World) {
-	ds, err := geotiff.OpenFile(s.Path)
+	ds, err := geotiff.OpenFile(s.Path, geotiff.WithMaxOperationBytes(maxTiffBytes))
 	if err != nil {
 		panic(err)
 	}
@@ -43,9 +55,8 @@ func (s *InitFromTiff) Initialize(world *ecs.World) {
 	width, height := s.worldSize.Width(), s.worldSize.Height()
 	for x := range width {
 		for y := range height {
-			// Row 0 is the northern edge in the TIFF, but the southern edge
-			// in the grid. The raster contains only the selected band.
-			_ = raster.At(x, height-1-y, 0)
+			// TODO: create trees in selected cells.
+			_ = s.isSelected(ds, raster, x, y)
 		}
 	}
 }
@@ -100,6 +111,17 @@ func (s *InitFromTiff) readBand(ds *geotiff.Dataset) (*geotiff.Raster, error) {
 		return nil, fmt.Errorf("%s: %w", s.Path, err)
 	}
 	return raster, nil
+}
+
+// isSelected reports whether the grid cell (x, y) has data and fulfills the
+// criterion. The raster must be as returned by readBand.
+func (s *InitFromTiff) isSelected(ds *geotiff.Dataset, raster *geotiff.Raster, x, y int) bool {
+	// Row 0 is the northern edge in the TIFF, but the southern edge in the grid.
+	row := raster.Height - 1 - y
+	if raster.Mask != nil && raster.Mask[row*raster.Width+x] == 0 {
+		return false
+	}
+	return !ds.NoDataAt(raster, x, row) && s.Compare.Compare(raster.At(x, row, 0), s.Value)
 }
 
 // findBand returns the zero-based index of the band with the given name.
