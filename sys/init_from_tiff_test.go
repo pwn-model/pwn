@@ -42,7 +42,7 @@ func TestInitFromTiff(t *testing.T) {
 }
 
 func TestInitFromTiffTrees(t *testing.T) {
-	app := app.New()
+	app := app.New().Seed(1)
 
 	s := InitFromTiff{
 		Path:             "../testdata/test.tif",
