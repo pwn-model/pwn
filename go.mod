@@ -8,7 +8,7 @@ require (
 	github.com/jobrunner/geotiff v0.1.0
 	github.com/mazznoer/colorgrad v0.11.1
 	github.com/mlange-42/ark v0.8.4
-	github.com/mlange-42/ark-pixel v0.1.6
+	github.com/mlange-42/ark-pixel v0.2.0
 	github.com/mlange-42/ark-tools v0.3.1
 	github.com/stretchr/testify v1.12.1
 	go.yaml.in/yaml/v3 v3.0.5
