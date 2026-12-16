@@ -7,6 +7,7 @@ import (
 	"github.com/jobrunner/geotiff"
 	"github.com/mlange-42/ark-tools/app"
 	"github.com/mlange-42/ark/ecs"
+	"github.com/pwn-model/pwn/comp"
 	"github.com/pwn-model/pwn/config"
 	"github.com/pwn-model/pwn/res"
 	"github.com/pwn-model/pwn/util"
@@ -38,6 +39,51 @@ func TestInitFromTiff(t *testing.T) {
 
 	geo := ecs.GetResource[res.GeoReference](app.World)
 	assert.Equal(t, res.GeoReference{XLL: 743100, YLL: 4460285, CellSize: 5}, *geo)
+}
+
+func TestInitFromTiffTrees(t *testing.T) {
+	app := app.New()
+
+	s := InitFromTiff{
+		Path:             "../testdata/test.tif",
+		Band:             "pine",
+		Compare:          util.Equal,
+		Value:            1,
+		DamagePrevalence: 0.4,
+		BeetlePrevalence: 0.5,
+	}
+	s.Initialize(app.World)
+
+	trees := ecs.GetResource[res.TreeGrid](app.World)
+
+	total, damaged, colonized := 0, 0, 0
+	damagedMap := ecs.NewMap1[comp.Damaged](app.World)
+	colonizedMap := ecs.NewMap1[comp.Colonized](app.World)
+	q := ecs.NewFilter1[comp.Position](app.World).Query()
+	for q.Next() {
+		pos := q.Get()
+		e := q.Entity()
+		assert.Equal(t, e, trees.Get(pos.X, pos.Y))
+
+		total++
+		if damagedMap.HasAll(e) {
+			damaged++
+		}
+		if colonizedMap.HasAll(e) {
+			colonized++
+			assert.True(t, damagedMap.HasAll(e))
+		}
+	}
+
+	assert.Equal(t, 755, total)
+	assert.InDelta(t, 755*0.4, damaged, 755*0.4*0.25)
+	assert.InDelta(t, 755*0.4*0.5, colonized, 755*0.4*0.5*0.25)
+
+	// Grid row 0 is the southern edge.
+	assert.False(t, trees.Get(0, 66).IsZero())
+	assert.True(t, trees.Get(40, 66).IsZero())
+	assert.True(t, trees.Get(0, 0).IsZero())
+	assert.False(t, trees.Get(40, 0).IsZero())
 }
 
 func TestInitFromTiffReadBand(t *testing.T) {
@@ -130,12 +176,12 @@ func TestInitFromTiffIsSelected(t *testing.T) {
 
 func TestInitFromTiffConfig(t *testing.T) {
 	var c config.SystemConfig
-	err := yaml.Unmarshal([]byte("{type: InitFromTiff, path: a.tif, band: pine, compare: ge, value: 1}"), &c)
+	err := yaml.Unmarshal([]byte("{type: InitFromTiff, path: a.tif, band: pine, compare: ge, value: 1, damage_prevalence: 0.1, beetle_prevalence: 0.2}"), &c)
 	require.NoError(t, err)
 
-	err = yaml.Unmarshal([]byte("{type: InitFromTiff, path: a.tif, band: pine, compare: foo, value: 1}"), &c)
+	err = yaml.Unmarshal([]byte("{type: InitFromTiff, path: a.tif, band: pine, compare: foo, value: 1, damage_prevalence: 0.1, beetle_prevalence: 0.2}"), &c)
 	assert.ErrorContains(t, err, `line 1: unknown comparison "foo"`)
 
-	err = yaml.Unmarshal([]byte("{type: InitFromTiff, path: a.tif, band: pine, value: 1}"), &c)
+	err = yaml.Unmarshal([]byte("{type: InitFromTiff, path: a.tif, band: pine, value: 1, damage_prevalence: 0.1, beetle_prevalence: 0.2}"), &c)
 	assert.ErrorContains(t, err, "missing field(s) compare")
 }

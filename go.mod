@@ -7,7 +7,7 @@ require (
 	github.com/gopxl/pixel/v2 v2.1.0
 	github.com/jobrunner/geotiff v0.1.0
 	github.com/mazznoer/colorgrad v0.11.1
-	github.com/mlange-42/ark v0.8.3
+	github.com/mlange-42/ark v0.8.4
 	github.com/mlange-42/ark-pixel v0.1.6
 	github.com/mlange-42/ark-tools v0.3.1
 	github.com/stretchr/testify v1.12.1

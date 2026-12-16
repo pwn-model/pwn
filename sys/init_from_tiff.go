@@ -4,9 +4,12 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"math/rand/v2"
 
 	"github.com/jobrunner/geotiff"
+	"github.com/mlange-42/ark-tools/resource"
 	"github.com/mlange-42/ark/ecs"
+	"github.com/pwn-model/pwn/comp"
 	"github.com/pwn-model/pwn/config"
 	"github.com/pwn-model/pwn/res"
 	"github.com/pwn-model/pwn/util"
@@ -22,15 +25,19 @@ func init() {
 	config.Register[InitFromTiff]()
 }
 
-// InitFromTiff system
+// InitFromTiff system initializes the world size, the tree grid and the trees
+// from a band of a GeoTIFF file.
 //
-// Cells are selected if "<band value> <Compare> <Value>" is true, e.g.
-// "canopy_cover gt 0.5". Cells without data are never selected.
+// A tree is created in each cell where "<band value> <Compare> <Value>" is
+// true, e.g. "canopy_cover gt 0.5". Cells without data remain empty. Damage and
+// beetle colonization of trees are initialized like in [InitTrees].
 type InitFromTiff struct {
-	Path    string          // Path to the GeoTIFF file.
-	Band    string          // Name (GDAL description) of the band to read.
-	Compare util.Comparison // Operator for comparing band values to Value.
-	Value   float64         // Value to compare band values to.
+	Path             string          `yaml:"path"`              // Path to the GeoTIFF file.
+	Band             string          `yaml:"band"`              // Name (GDAL description) of the band to read.
+	Compare          util.Comparison `yaml:"compare"`           // Operator for comparing band values to Value.
+	Value            float64         `yaml:"value"`             // Value to compare band values to.
+	DamagePrevalence float64         `yaml:"damage_prevalence"` // Probability of a tree to be damaged.
+	BeetlePrevalence float64         `yaml:"beetle_prevalence"` // Probability of a damaged tree to be colonized.
 
 	worldSize res.WorldSize
 	geo       res.GeoReference
@@ -52,13 +59,7 @@ func (s *InitFromTiff) Initialize(world *ecs.World) {
 		panic(err)
 	}
 
-	width, height := s.worldSize.Width(), s.worldSize.Height()
-	for x := range width {
-		for y := range height {
-			// TODO: create trees in selected cells.
-			_ = s.isSelected(ds, raster, x, y)
-		}
-	}
+	s.initTrees(world, ds, raster)
 }
 
 func (s *InitFromTiff) initResources(world *ecs.World, ds *geotiff.Dataset) {
@@ -93,6 +94,58 @@ func (s *InitFromTiff) initResources(world *ecs.World, ds *geotiff.Dataset) {
 		Grid: res.NewGrid[ecs.Entity](s.worldSize.Width(), s.worldSize.Height(), s.worldSize.CellSize()),
 	}
 	ecs.AddResource(world, &s.trees)
+}
+
+// initTrees creates trees in all selected cells.
+func (s *InitFromTiff) initTrees(world *ecs.World, ds *geotiff.Dataset, raster *geotiff.Raster) {
+	rand := rand.New(ecs.GetResource[resource.Rand](world))
+
+	builderDefault := ecs.NewMap1[comp.Position](world)
+	builderDamaged := ecs.NewMap2[comp.Position, comp.Damaged](world)
+	builderColonized := ecs.NewMap3[comp.Position, comp.Damaged, comp.Colonized](world)
+
+	// Not pre-allocated for all cells, as landscapes can be large but sparse.
+	var cells, damaged, colonized []comp.Position
+
+	// Row by row, as the raster is stored that way.
+	for y := range s.trees.Height() {
+		for x := range s.trees.Width() {
+			if !s.isSelected(ds, raster, x, y) {
+				continue
+			}
+			r := rand.Float64()
+			if r < s.DamagePrevalence {
+				if r < s.DamagePrevalence*s.BeetlePrevalence {
+					colonized = append(colonized, comp.Position{X: x, Y: y})
+				} else {
+					damaged = append(damaged, comp.Position{X: x, Y: y})
+				}
+			} else {
+				cells = append(cells, comp.Position{X: x, Y: y})
+			}
+		}
+	}
+
+	cnt := 0
+	builderDefault.NewBatchFn(len(cells), func(e ecs.Entity, p *comp.Position) {
+		*p = cells[cnt]
+		s.trees.Set(p.X, p.Y, e)
+		cnt++
+	})
+
+	cnt = 0
+	builderDamaged.NewBatchFn(len(damaged), func(e ecs.Entity, p *comp.Position, _ *comp.Damaged) {
+		*p = damaged[cnt]
+		s.trees.Set(p.X, p.Y, e)
+		cnt++
+	})
+
+	cnt = 0
+	builderColonized.NewBatchFn(len(colonized), func(e ecs.Entity, p *comp.Position, _ *comp.Damaged, _ *comp.Colonized) {
+		*p = colonized[cnt]
+		s.trees.Set(p.X, p.Y, e)
+		cnt++
+	})
 }
 
 // readBand reads the selected band.
