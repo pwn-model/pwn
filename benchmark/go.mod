@@ -19,7 +19,7 @@ require (
 	github.com/gopxl/pixel/v2 v2.1.0 // indirect
 	github.com/jobrunner/geotiff v0.1.0 // indirect
 	github.com/klauspost/compress v1.20.5 // indirect
-	github.com/mlange-42/ark-pixel v0.1.6 // indirect
+	github.com/mlange-42/ark-pixel v0.2.0 // indirect
 	github.com/pkg/errors v0.9.1 // indirect
 	github.com/ulikunitz/xz v0.5.17 // indirect
 	go.yaml.in/yaml/v3 v3.0.5 // indirect
