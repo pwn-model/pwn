@@ -26,8 +26,8 @@ type DensitySeeding struct {
 	maxCount float64
 
 	// sat is a reused (width+1)*(height+1) summed-area-table buffer for
-	// counting each source's local density, laid out the same column-major
-	// way as res.Grid with an extra leading zero row/column. Left
+	// counting each source's local density, laid out column-major, with an
+	// extra leading zero row/column. Left
 	// unallocated when densityWeight is 0, since SeedDensity never touches
 	// it then.
 	sat []float64

@@ -20,10 +20,10 @@ func TestGrid(t *testing.T) {
 	w := ecs.NewWorld()
 	e := w.NewEntity()
 
-	g.Set(0, 5, e)
+	g.Set(5, 0, e)
 	assert.False(t, g.values[5].IsZero())
 
-	assert.Equal(t, e, g.Get(0, 5))
+	assert.Equal(t, e, g.Get(5, 0))
 }
 
 func TestGridIndexCoords(t *testing.T) {
@@ -43,6 +43,9 @@ func TestGridIndexCoords(t *testing.T) {
 	// The index is the position in the grid's own storage.
 	g.Set(3, 7, 42)
 	assert.Equal(t, uint32(42), g.values[g.Index(3, 7)])
+
+	// Row-major order.
+	assert.Equal(t, uint32(7*20+3), g.Index(3, 7))
 }
 
 func TestGridContains(t *testing.T) {
