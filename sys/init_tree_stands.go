@@ -68,8 +68,8 @@ func (s *InitTreeStands) Initialize(world *ecs.World) {
 	for i, stand := range s.Stands {
 		x1, x2 := standCellRange(stand.XMin, stand.XMax, cs, width)
 		y1, y2 := standCellRange(stand.YMin, stand.YMax, cs, height)
-		for x := x1; x < x2; x++ {
-			for y := y1; y < y2; y++ {
+		for y := y1; y < y2; y++ {
+			for x := x1; x < x2; x++ {
 				standIndex.Set(x, y, i+1)
 			}
 		}
@@ -77,8 +77,8 @@ func (s *InitTreeStands) Initialize(world *ecs.World) {
 
 	var cells, damaged, colonized []comp.Position
 
-	for x := range width {
-		for y := range height {
+	for y := range height {
+		for x := range width {
 			i := standIndex.Get(x, y)
 			if i == 0 {
 				continue

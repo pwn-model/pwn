@@ -8,8 +8,9 @@ const NoCell uint32 = math.MaxUint32
 
 // Grid resource.
 //
-// Values are stored column-major (consecutive y for fixed x are contiguous),
-// so that column-wise iteration is cache-friendly for large grids.
+// Values are stored row-major (consecutive x for fixed y are contiguous), like
+// in most raster formats and images. Iterate row by row (y in the outer, x in
+// the inner loop), which is cache-friendly for large grids.
 type Grid[T any] struct {
 	values   []T
 	width    int
@@ -38,12 +39,12 @@ func (g *Grid[T]) CellSize() int { return g.cellSize }
 
 // Get the tree entity at the given coordinates.
 func (g *Grid[T]) Get(x, y int) T {
-	return g.values[y+g.height*x]
+	return g.values[x+g.width*y]
 }
 
 // Set the tree entity at the given coordinates.
 func (g *Grid[T]) Set(x, y int, e T) {
-	g.values[y+g.height*x] = e
+	g.values[x+g.width*y] = e
 }
 
 // Contains reports whether (x, y) is a cell within the grid.
@@ -55,14 +56,14 @@ func (g *Grid[T]) Contains(x, y int) bool {
 // grid's own storage. Only valid for grids with less than [NoCell] cells,
 // so that NoCell is never a valid index.
 func (g *Grid[T]) Index(x, y int) uint32 {
-	return uint32(y + g.height*x)
+	return uint32(x + g.width*y)
 }
 
 // Coords returns the coordinates of the cell with the given linear index.
 // Inverse of [Grid.Index].
 func (g *Grid[T]) Coords(idx uint32) (int, int) {
 	i := int(idx)
-	return i / g.height, i % g.height
+	return i % g.width, i / g.width
 }
 
 // Fill the grid with the given value.

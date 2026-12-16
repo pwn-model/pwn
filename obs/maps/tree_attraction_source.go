@@ -50,8 +50,8 @@ func (o *TreeAttractionSourceMap) Dims() (int, int) {
 // Values for the current model tick, in row-major order (i.e. idx = row*ncols + col).
 func (o *TreeAttractionSourceMap) Values(_ *ecs.World) []float64 {
 	w, h := o.grid.Width(), o.grid.Height()
-	for x := range w {
-		for y := range h {
+	for y := range h {
+		for x := range w {
 			source := o.grid.Get(x, y)
 			if source == res.NoCell {
 				o.values[y*w+x] = -1
