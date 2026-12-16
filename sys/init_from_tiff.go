@@ -1,6 +1,7 @@
 package sys
 
 import (
+	"context"
 	"fmt"
 	"math"
 
@@ -16,7 +17,9 @@ func init() {
 
 // InitFromTiff system
 type InitFromTiff struct {
-	Path      string
+	Path string // Path to the GeoTIFF file.
+	Band string // Name (GDAL description) of the band to read.
+
 	worldSize res.WorldSize
 	geo       res.GeoReference
 	trees     res.TreeGrid
@@ -28,8 +31,26 @@ func (s *InitFromTiff) Initialize(world *ecs.World) {
 	if err != nil {
 		panic(err)
 	}
-	defer ds.Close()
+	defer func() { _ = ds.Close() }()
 
+	s.initResources(world, ds)
+
+	raster, err := s.readBand(ds)
+	if err != nil {
+		panic(err)
+	}
+
+	width, height := s.worldSize.Width(), s.worldSize.Height()
+	for x := range width {
+		for y := range height {
+			// Row 0 is the northern edge in the TIFF, but the southern edge
+			// in the grid. The raster contains only the selected band.
+			_ = raster.At(x, height-1-y, 0)
+		}
+	}
+}
+
+func (s *InitFromTiff) initResources(world *ecs.World, ds *geotiff.Dataset) {
 	proj, err := ds.Projection()
 	if err != nil {
 		panic(err)
@@ -61,6 +82,36 @@ func (s *InitFromTiff) Initialize(world *ecs.World) {
 		Grid: res.NewGrid[ecs.Entity](s.worldSize.Width(), s.worldSize.Height(), s.worldSize.CellSize()),
 	}
 	ecs.AddResource(world, &s.trees)
+}
+
+// readBand reads the selected band.
+//
+// The returned raster contains only that band, at band index 0. Values are as
+// in the file, incl. nodata values (e.g. NaN), and row 0 is the northern edge.
+func (s *InitFromTiff) readBand(ds *geotiff.Dataset) (*geotiff.Raster, error) {
+	band, err := findBand(ds, s.Band)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", s.Path, err)
+	}
+	raster, err := ds.ReadWindow(context.Background(),
+		geotiff.Window{Width: ds.Width(), Height: ds.Height()},
+		geotiff.Bands(band))
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", s.Path, err)
+	}
+	return raster, nil
+}
+
+// findBand returns the zero-based index of the band with the given name.
+func findBand(ds *geotiff.Dataset, name string) (int, error) {
+	names := make([]string, ds.BandCount())
+	for i := range names {
+		names[i] = ds.Band(i).Description
+		if names[i] == name {
+			return i, nil
+		}
+	}
+	return 0, fmt.Errorf("no band %q, available bands: %q", name, names)
 }
 
 // Update the system.
