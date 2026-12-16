@@ -18,6 +18,7 @@ func init() {
 type InitFromTiff struct {
 	Path      string
 	worldSize res.WorldSize
+	geo       res.GeoReference
 	trees     res.TreeGrid
 }
 
@@ -45,8 +46,16 @@ func (s *InitFromTiff) Initialize(world *ecs.World) {
 		panic(fmt.Sprintf("%s: need square cells with a whole-metre size, got %g x %g", s.Path, dx, dy))
 	}
 
+	bounds, err := ds.Bounds()
+	if err != nil {
+		panic(err)
+	}
+
 	s.worldSize = res.NewWorldSize(ds.Width()*cellSize, ds.Height()*cellSize, cellSize)
 	ecs.AddResource(world, &s.worldSize)
+
+	s.geo = res.GeoReference{XLL: bounds.MinX, YLL: bounds.MinY, CellSize: cellSize}
+	ecs.AddResource(world, &s.geo)
 
 	s.trees = res.TreeGrid{
 		Grid: res.NewGrid[ecs.Entity](s.worldSize.Width(), s.worldSize.Height(), s.worldSize.CellSize()),

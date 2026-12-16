@@ -26,4 +26,7 @@ func TestInitFromTiff(t *testing.T) {
 
 	assert.Equal(t, ws.Width(), trees.Width())
 	assert.Equal(t, ws.Height(), trees.Height())
+
+	geo := ecs.GetResource[res.GeoReference](app.World)
+	assert.Equal(t, res.GeoReference{XLL: 743100, YLL: 4460285, CellSize: 5}, *geo)
 }
