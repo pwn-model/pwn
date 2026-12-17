@@ -25,17 +25,26 @@ func init() {
 	config.Register[InitFromTiff]()
 }
 
-// InitFromTiff system initializes the world size, the tree grid and the trees
-// from a band of a GeoTIFF file.
+// BandCriterion is a criterion for selecting cells by the value of a TIFF band.
 //
-// A tree is created in each cell where "<band value> <Compare> <Value>" is
-// true, e.g. "canopy_cover gt 0.5". Cells without data remain empty. Damage and
-// beetle colonization of trees are initialized like in [InitTrees].
+// It is fulfilled where "<band value> <Compare> <Value>" is true, e.g.
+// "canopy_cover gt 0.5". It is never fulfilled in cells where the band has no
+// data.
+type BandCriterion struct {
+	Band    string          `yaml:"band"`    // Name (GDAL description) of the band.
+	Compare util.Comparison `yaml:"compare"` // Operator for comparing band values to Value.
+	Value   float64         `yaml:"value"`   // Value to compare band values to.
+}
+
+// InitFromTiff system initializes the world size, the tree grid and the trees
+// from one or more bands of a GeoTIFF file.
+//
+// A tree is created in each cell that fulfills at least one of the criteria in
+// AnyOf. Damage and beetle colonization of trees are initialized like in
+// [InitTrees].
 type InitFromTiff struct {
 	Path             string          `yaml:"path"`              // Path to the GeoTIFF file.
-	Band             string          `yaml:"band"`              // Name (GDAL description) of the band to read.
-	Compare          util.Comparison `yaml:"compare"`           // Operator for comparing band values to Value.
-	Value            float64         `yaml:"value"`             // Value to compare band values to.
+	AnyOf            []BandCriterion `yaml:"any_of"`            // Criteria for cells with trees, at least one.
 	DamagePrevalence float64         `yaml:"damage_prevalence"` // Probability of a tree to be damaged.
 	BeetlePrevalence float64         `yaml:"beetle_prevalence"` // Probability of a damaged tree to be colonized.
 
@@ -46,6 +55,13 @@ type InitFromTiff struct {
 
 // Initialize the system.
 func (s *InitFromTiff) Initialize(world *ecs.World) {
+	if len(s.AnyOf) == 0 {
+		panic(fmt.Sprintf("%s: need at least one criterion in any_of", s.Path))
+	}
+
+	// TODO: For systematic experiments with multiple model runs from a single
+	// startup, read and process the TIFF data only once, and re-use it when
+	// initializing the individual runs.
 	ds, err := geotiff.OpenFile(s.Path, geotiff.WithMaxOperationBytes(maxTiffBytes))
 	if err != nil {
 		panic(err)
@@ -54,12 +70,12 @@ func (s *InitFromTiff) Initialize(world *ecs.World) {
 
 	s.initResources(world, ds)
 
-	raster, err := s.readBand(ds)
+	rasters, err := s.readBands(ds)
 	if err != nil {
 		panic(err)
 	}
 
-	s.initTrees(world, ds, raster)
+	s.initTrees(world, ds, rasters)
 }
 
 func (s *InitFromTiff) initResources(world *ecs.World, ds *geotiff.Dataset) {
@@ -97,7 +113,7 @@ func (s *InitFromTiff) initResources(world *ecs.World, ds *geotiff.Dataset) {
 }
 
 // initTrees creates trees in all selected cells.
-func (s *InitFromTiff) initTrees(world *ecs.World, ds *geotiff.Dataset, raster *geotiff.Raster) {
+func (s *InitFromTiff) initTrees(world *ecs.World, ds *geotiff.Dataset, rasters []*geotiff.Raster) {
 	rand := rand.New(ecs.GetResource[resource.Rand](world))
 
 	builderDefault := ecs.NewMap1[comp.Position](world)
@@ -110,7 +126,7 @@ func (s *InitFromTiff) initTrees(world *ecs.World, ds *geotiff.Dataset, raster *
 	// Row by row, as the raster is stored that way.
 	for y := range s.trees.Height() {
 		for x := range s.trees.Width() {
-			if !s.isSelected(ds, raster, x, y) {
+			if !s.isSelected(ds, rasters, x, y) {
 				continue
 			}
 			r := rand.Float64()
@@ -148,12 +164,25 @@ func (s *InitFromTiff) initTrees(world *ecs.World, ds *geotiff.Dataset, raster *
 	})
 }
 
-// readBand reads the selected band.
+// readBands reads the band of each criterion, see readBand.
+func (s *InitFromTiff) readBands(ds *geotiff.Dataset) ([]*geotiff.Raster, error) {
+	rasters := make([]*geotiff.Raster, len(s.AnyOf))
+	for i, c := range s.AnyOf {
+		raster, err := s.readBand(ds, c.Band)
+		if err != nil {
+			return nil, err
+		}
+		rasters[i] = raster
+	}
+	return rasters, nil
+}
+
+// readBand reads the band with the given name.
 //
 // The returned raster contains only that band, at band index 0. Values are as
 // in the file, incl. nodata values (e.g. NaN), and row 0 is the northern edge.
-func (s *InitFromTiff) readBand(ds *geotiff.Dataset) (*geotiff.Raster, error) {
-	band, err := findBand(ds, s.Band)
+func (s *InitFromTiff) readBand(ds *geotiff.Dataset, name string) (*geotiff.Raster, error) {
+	band, err := findBand(ds, name)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", s.Path, err)
 	}
@@ -166,15 +195,26 @@ func (s *InitFromTiff) readBand(ds *geotiff.Dataset) (*geotiff.Raster, error) {
 	return raster, nil
 }
 
-// isSelected reports whether the grid cell (x, y) has data and fulfills the
+// isSelected reports whether the grid cell (x, y) fulfills any criterion. The
+// rasters must be as returned by readBands.
+func (s *InitFromTiff) isSelected(ds *geotiff.Dataset, rasters []*geotiff.Raster, x, y int) bool {
+	for i := range s.AnyOf {
+		if s.AnyOf[i].isFulfilled(ds, rasters[i], x, y) {
+			return true
+		}
+	}
+	return false
+}
+
+// isFulfilled reports whether the grid cell (x, y) has data and fulfills the
 // criterion. The raster must be as returned by readBand.
-func (s *InitFromTiff) isSelected(ds *geotiff.Dataset, raster *geotiff.Raster, x, y int) bool {
+func (c *BandCriterion) isFulfilled(ds *geotiff.Dataset, raster *geotiff.Raster, x, y int) bool {
 	// Row 0 is the northern edge in the TIFF, but the southern edge in the grid.
 	row := raster.Height - 1 - y
 	if raster.Mask != nil && raster.Mask[row*raster.Width+x] == 0 {
 		return false
 	}
-	return !ds.NoDataAt(raster, x, row) && s.Compare.Compare(raster.At(x, row, 0), s.Value)
+	return !ds.NoDataAt(raster, x, row) && c.Compare.Compare(raster.At(x, row, 0), c.Value)
 }
 
 // findBand returns the zero-based index of the band with the given name.
