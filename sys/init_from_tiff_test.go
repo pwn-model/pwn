@@ -20,10 +20,8 @@ func TestInitFromTiff(t *testing.T) {
 	app := app.New()
 
 	s := InitFromTiff{
-		Path:    "../testdata/test.tif",
-		Band:    "pine",
-		Compare: util.Equal,
-		Value:   1,
+		Path:  "../testdata/test.tif",
+		AnyOf: []BandCriterion{{Band: "pine", Compare: util.Equal, Value: 1}},
 	}
 	s.Initialize(app.World)
 
@@ -41,14 +39,20 @@ func TestInitFromTiff(t *testing.T) {
 	assert.Equal(t, res.GeoReference{XLL: 743100, YLL: 4460285, CellSize: 5}, *geo)
 }
 
+func TestInitFromTiffNoCriteria(t *testing.T) {
+	app := app.New()
+	s := InitFromTiff{Path: "../testdata/test.tif"}
+	assert.PanicsWithValue(t, "../testdata/test.tif: need at least one criterion in any_of", func() {
+		s.Initialize(app.World)
+	})
+}
+
 func TestInitFromTiffTrees(t *testing.T) {
 	app := app.New().Seed(1)
 
 	s := InitFromTiff{
 		Path:             "../testdata/test.tif",
-		Band:             "pine",
-		Compare:          util.Equal,
-		Value:            1,
+		AnyOf:            []BandCriterion{{Band: "pine", Compare: util.Equal, Value: 1}},
 		DamagePrevalence: 0.4,
 		BeetlePrevalence: 0.5,
 	}
@@ -87,13 +91,13 @@ func TestInitFromTiffTrees(t *testing.T) {
 }
 
 func TestInitFromTiffReadBand(t *testing.T) {
-	s := InitFromTiff{Path: "../testdata/test.tif", Band: "pine"}
+	s := InitFromTiff{Path: "../testdata/test.tif"}
 
 	ds, err := geotiff.OpenFile(s.Path)
 	require.NoError(t, err)
 	defer func() { _ = ds.Close() }()
 
-	pine, err := s.readBand(ds)
+	pine, err := s.readBand(ds, "pine")
 	require.NoError(t, err)
 
 	assert.Equal(t, 96, pine.Width)
@@ -116,14 +120,12 @@ func TestInitFromTiffReadBand(t *testing.T) {
 	assert.Equal(t, 1.0, pine.At(40, 66, 0))
 
 	// A different band, with nodata values.
-	s.Band = "genus"
-	genus, err := s.readBand(ds)
+	genus, err := s.readBand(ds, "genus")
 	require.NoError(t, err)
 	assert.Equal(t, 6.0, genus.At(19, 66, 0))
 	assert.True(t, math.IsNaN(genus.At(0, 66, 0)))
 
-	s.Band = "oak"
-	_, err = s.readBand(ds)
+	_, err = s.readBand(ds, "oak")
 	assert.EqualError(t, err,
 		`../testdata/test.tif: no band "oak", available bands: ["canopy_cover" "forest" "genus" "pine" "loss_after"]`)
 }
@@ -131,57 +133,80 @@ func TestInitFromTiffReadBand(t *testing.T) {
 func TestInitFromTiffIsSelected(t *testing.T) {
 	path := "../testdata/test.tif"
 
+	pine := BandCriterion{Band: "pine", Compare: util.Equal, Value: 1}
+	genusPine := BandCriterion{Band: "genus", Compare: util.Equal, Value: 2}
+	genusOther := BandCriterion{Band: "genus", Compare: util.Greater, Value: 2}
+
 	tests := []struct {
 		name  string
-		sys   InitFromTiff
+		anyOf []BandCriterion
 		opts  []geotiff.Option
 		count int
 	}{
-		{"pine", InitFromTiff{Path: path, Band: "pine", Compare: util.Equal, Value: 1}, nil, 755},
-		{"genus", InitFromTiff{Path: path, Band: "genus", Compare: util.Equal, Value: 2}, nil, 755},
+		{"pine", []BandCriterion{pine}, nil, 755},
+		{"genus", []BandCriterion{genusPine}, nil, 755},
 		// All cells with genus > 2, but not those with NaN.
-		{"NaN", InitFromTiff{Path: path, Band: "genus", Compare: util.Greater, Value: 2}, nil, 226},
+		{"NaN", []BandCriterion{genusOther}, nil, 226},
 		// Overrides the nodata value, so that non-pine cells have no data.
-		{"numeric nodata", InitFromTiff{Path: path, Band: "pine", Compare: util.LessOrEqual, Value: 1},
+		{"numeric nodata", []BandCriterion{{Band: "pine", Compare: util.LessOrEqual, Value: 1}},
 			[]geotiff.Option{geotiff.WithNoData(0)}, 755},
+		{"disjoint", []BandCriterion{pine, genusOther}, nil, 755 + 226},
+		{"disjoint, reversed", []BandCriterion{genusOther, pine}, nil, 755 + 226},
+		{"overlapping", []BandCriterion{pine, genusPine}, nil, 755},
+		// Genus is NaN in non-forest cells, which must not exclude them.
+		{"NaN in one band", []BandCriterion{genusPine, {Band: "forest", Compare: util.Equal, Value: 0}}, nil, 6206},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			ds, err := geotiff.OpenFile(path, tt.opts...)
 			require.NoError(t, err)
 			defer func() { _ = ds.Close() }()
-			raster, err := tt.sys.readBand(ds)
+			s := InitFromTiff{Path: path, AnyOf: tt.anyOf}
+			rasters, err := s.readBands(ds)
 			require.NoError(t, err)
 
 			count := 0
-			for x := range raster.Width {
-				for y := range raster.Height {
-					if tt.sys.isSelected(ds, raster, x, y) {
+			for x := range ds.Width() {
+				for y := range ds.Height() {
+					if s.isSelected(ds, rasters, x, y) {
 						count++
 					}
 				}
 			}
 			assert.Equal(t, tt.count, count)
 
-			if tt.sys.Band == "pine" {
+			if len(tt.anyOf) == 1 && tt.anyOf[0].Band == "pine" {
 				// Grid row 0 is the southern edge.
-				assert.True(t, tt.sys.isSelected(ds, raster, 0, 66))
-				assert.False(t, tt.sys.isSelected(ds, raster, 40, 66))
-				assert.False(t, tt.sys.isSelected(ds, raster, 0, 0))
-				assert.True(t, tt.sys.isSelected(ds, raster, 40, 0))
+				assert.True(t, s.isSelected(ds, rasters, 0, 66))
+				assert.False(t, s.isSelected(ds, rasters, 40, 66))
+				assert.False(t, s.isSelected(ds, rasters, 0, 0))
+				assert.True(t, s.isSelected(ds, rasters, 40, 0))
 			}
 		})
 	}
 }
 
 func TestInitFromTiffConfig(t *testing.T) {
-	var c config.SystemConfig
-	err := yaml.Unmarshal([]byte("{type: InitFromTiff, path: a.tif, band: pine, compare: ge, value: 1, damage_prevalence: 0.1, beetle_prevalence: 0.2}"), &c)
-	require.NoError(t, err)
+	parse := func(anyOf string) (config.SystemConfig, error) {
+		var c config.SystemConfig
+		err := yaml.Unmarshal([]byte("{type: InitFromTiff, path: a.tif, any_of: "+anyOf+
+			", damage_prevalence: 0.1, beetle_prevalence: 0.2}"), &c)
+		return c, err
+	}
 
-	err = yaml.Unmarshal([]byte("{type: InitFromTiff, path: a.tif, band: pine, compare: foo, value: 1, damage_prevalence: 0.1, beetle_prevalence: 0.2}"), &c)
+	c, err := parse("[{band: pine, compare: ge, value: 1}, {band: loss_after, compare: eq, value: 1}]")
+	require.NoError(t, err)
+	assert.Equal(t, []BandCriterion{
+		{Band: "pine", Compare: util.GreaterOrEqual, Value: 1},
+		{Band: "loss_after", Compare: util.Equal, Value: 1},
+	}, c.System.(*InitFromTiff).AnyOf)
+
+	_, err = parse("[{band: pine, compare: foo, value: 1}]")
 	assert.ErrorContains(t, err, `line 1: unknown comparison "foo"`)
 
-	err = yaml.Unmarshal([]byte("{type: InitFromTiff, path: a.tif, band: pine, value: 1, damage_prevalence: 0.1, beetle_prevalence: 0.2}"), &c)
+	_, err = parse("[{band: pine, value: 1}]")
 	assert.ErrorContains(t, err, "missing field(s) compare")
+
+	_, err = parse("[{band: pine, compare: eq, value: 1, foo: 1}]")
+	assert.ErrorContains(t, err, "field foo not found")
 }
