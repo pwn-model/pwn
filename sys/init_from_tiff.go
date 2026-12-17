@@ -59,6 +59,9 @@ func (s *InitFromTiff) Initialize(world *ecs.World) {
 		panic(fmt.Sprintf("%s: need at least one criterion in any_of", s.Path))
 	}
 
+	// TODO: For systematic experiments with multiple model runs from a single
+	// startup, read and process the TIFF data only once, and re-use it when
+	// initializing the individual runs.
 	ds, err := geotiff.OpenFile(s.Path, geotiff.WithMaxOperationBytes(maxTiffBytes))
 	if err != nil {
 		panic(err)
